@@ -1,91 +1,100 @@
-import streamlit as st
 import pandas as pd
-import matplotlib.pyplot as plt
+import streamlit as st
+import plotly.express as px
 
-st.title("Afficionado Coffee Roasters Dashboard")
+st.title("Afficionado Coffee Roasters")
+st.write("Product Optimization and Revenue Contribution Analysis")
 
+# load the data
 df = pd.read_csv("Transactions.csv")
-df = df[(df["transaction_qty"] > 0) & (df["unit_price"] > 0)]
-df["revenue"] = df["transaction_qty"] * df["unit_price"]
+df["revenue"] = df.transaction_qty * df.unit_price
 
 # sidebar filters
 st.sidebar.header("Filters")
 
-stores = sorted(df["store_location"].unique())
-store = st.sidebar.multiselect("Store location", stores, default=stores)
-df = df[df["store_location"].isin(store)]
-
-categories = sorted(df["product_category"].unique())
-category = st.sidebar.multiselect("Category", categories, default=categories)
-df = df[df["product_category"].isin(category)]
-
-types = sorted(df["product_type"].unique())
-ptype = st.sidebar.multiselect("Product type (empty = all)", types)
-if len(ptype) > 0:
-    df = df[df["product_type"].isin(ptype)]
-
+store = st.sidebar.selectbox("Store location", ["All"] + list(df["store_location"].unique()))
+category = st.sidebar.selectbox("Product category", ["All"] + list(df["product_category"].unique()))
 top_n = st.sidebar.slider("Top N products", 5, 30, 10)
 
-if len(df) == 0:
-    st.warning("No data. Please change the filters.")
-    st.stop()
+# apply the filters
+if store != "All":
+    df = df[df["store_location"] == store]
+if category != "All":
+    df = df[df["product_category"] == category]
 
-# product table
-products = df.groupby("product_detail")[["transaction_qty", "revenue"]].sum()
+ptype = st.sidebar.selectbox("Product type", ["All"] + list(df["product_type"].unique()))
+if ptype != "All":
+    df = df[df["product_type"] == ptype]
+
+# KPI cards
 total_revenue = df["revenue"].sum()
-products["share_percent"] = products["revenue"] / total_revenue * 100
+total_units = df["transaction_qty"].sum()
+total_products = df["product_id"].nunique()
 
-# KPIs
 col1, col2, col3 = st.columns(3)
-col1.metric("Total revenue", f"${total_revenue:,.0f}")
-col2.metric("Units sold", f"{df['transaction_qty'].sum():,}")
-col3.metric("Revenue per product", f"${total_revenue / len(products):,.0f}")
+col1.metric("Total Revenue", "$" + str(round(total_revenue, 2)))
+col2.metric("Units Sold", total_units)
+col3.metric("Total SKUs", total_products)
 
-top10_share = products["share_percent"].nlargest(10).sum()
-st.write(f"Top 10 products make **{top10_share:.1f}%** of revenue.")
+# product level table
+prod_rev = df.groupby("product_detail")["revenue"].sum().reset_index()
+prod_qty = df.groupby("product_detail")["transaction_qty"].sum().reset_index()
+products = prod_rev.merge(prod_qty, on="product_detail")
+products["revenue_share"] = products["revenue"] / total_revenue * 100
+products = products.sort_values("revenue", ascending=False)
+products = products.reset_index(drop=True)
 
-# rankings
-st.header("Product ranking")
-choice = st.radio("Rank by", ["revenue", "transaction_qty"], horizontal=True)
+# top products by revenue
+st.header("Top Products by Revenue")
+top_rev = products.head(top_n).sort_values("revenue")
+fig1 = px.bar(top_rev, x="revenue", y="product_detail", orientation="h")
+st.plotly_chart(fig1)
 
-top = products.sort_values(choice, ascending=False).head(top_n)
-fig, ax = plt.subplots()
-ax.barh(top.index, top[choice])
-ax.invert_yaxis()
-ax.set_xlabel(choice)
-st.pyplot(fig)
+# top products by units sold
+st.header("Top Products by Units Sold")
+top_qty = products.sort_values("transaction_qty", ascending=False).head(top_n)
+top_qty = top_qty.sort_values("transaction_qty")
+fig2 = px.bar(top_qty, x="transaction_qty", y="product_detail", orientation="h")
+st.plotly_chart(fig2)
 
-st.subheader("Least performing products")
-st.dataframe(products.sort_values(choice).head(top_n))
+# category revenue pie chart
+st.header("Category Revenue Share")
+cat_rev = df.groupby("product_category")["revenue"].sum().reset_index()
+fig3 = px.pie(cat_rev, names="product_category", values="revenue")
+st.plotly_chart(fig3)
 
-# category distribution
-st.header("Revenue by category")
-cat = df.groupby("product_category")["revenue"].sum().sort_values()
-fig, ax = plt.subplots()
-ax.barh(cat.index, cat)
-ax.set_xlabel("revenue")
-st.pyplot(fig)
+# product type revenue inside the selected category
+st.header("Product Type Revenue")
+type_rev = df.groupby("product_type")["revenue"].sum().reset_index()
+type_rev = type_rev.sort_values("revenue")
+fig4 = px.bar(type_rev, x="revenue", y="product_type", orientation="h")
+st.plotly_chart(fig4)
 
-# scatter plot
-st.header("Popularity vs revenue")
-st.scatter_chart(products, x="transaction_qty", y="revenue")
+# scatter plot - popularity vs revenue
+st.header("Popularity vs Revenue")
+fig5 = px.scatter(products, x="transaction_qty", y="revenue", hover_name="product_detail")
+st.plotly_chart(fig5)
+st.write("Products on the right sell a lot. Products on the top earn a lot.")
 
-# pareto
-st.header("Pareto analysis")
-pareto = products.sort_values("revenue", ascending=False)
-pareto["cumulative_percent"] = pareto["share_percent"].cumsum()
-count_80 = len(pareto[pareto["cumulative_percent"] <= 80])
-st.write(f"{count_80} of {len(pareto)} products make about 80% of revenue.")
+# pareto chart
+st.header("Pareto Analysis (80/20 Rule)")
+products["cumulative_share"] = products["revenue_share"].cumsum()
+products["rank"] = products.index + 1
+fig6 = px.line(products, x="rank", y="cumulative_share")
+fig6.add_hline(y=80, line_dash="dash", line_color="red")
+st.plotly_chart(fig6)
 
-fig, ax = plt.subplots()
-ax.plot(range(1, len(pareto) + 1), pareto["cumulative_percent"])
-ax.axhline(80, color="red")
-ax.set_xlabel("Number of products")
-ax.set_ylabel("Cumulative revenue %")
-st.pyplot(fig)
+count = 0
+for share in products["cumulative_share"]:
+    count = count + 1
+    if share >= 80:
+        break
+st.write(str(count) + " products out of " + str(len(products)) + " make 80% of the revenue")
 
-# drill down table
-st.header("Product details")
-product = st.selectbox("Choose a product", products.index)
-st.dataframe(products.loc[[product]])
-st.dataframe(df[df["product_detail"] == product].groupby("store_location")[["transaction_qty", "revenue"]].sum())
+# long tail products
+st.header("Low Performing Products (Long Tail)")
+st.dataframe(products.tail(10))
+
+# full table
+st.header("Full Product Table")
+st.dataframe(products)
