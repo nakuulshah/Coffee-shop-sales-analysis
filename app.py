@@ -1,16 +1,13 @@
-# Streamlit dashboard for the coffee shop data
 import streamlit as st
 import pandas as pd
 import matplotlib.pyplot as plt
 
 st.title("Afficionado Coffee Roasters Dashboard")
 
-# load data
 df = pd.read_csv("Transactions.csv")
 df = df[(df["transaction_qty"] > 0) & (df["unit_price"] > 0)]
 df["revenue"] = df["transaction_qty"] * df["unit_price"]
 
-# sidebar filters
 st.sidebar.header("Filters")
 
 stores = sorted(df["store_location"].unique())
